@@ -1,0 +1,287 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage[numbers]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+% Placeholder for numbers you fill in from your own run. Shows in red until replaced.
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+
+% Includes a figure if the file exists, otherwise prints a placeholder box.
+\newcommand{\figorbox}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=#2\linewidth]{#1}}%
+  {\fbox{\parbox[c][1.6in][c]{#2\linewidth}{\centering\small Run the notebook to create \texttt{\detokenize{#1}}}}}}
+
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\title{Can Our Plants Plan for Themselves?\\[4pt]
+\large Coordinating a Multi-Plant Manufacturer with Internal Prices}
+\author{Rayan Ouassil\\ \small M.S. Operations Research Engineering, University of Southern California}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A manufacturer with many plants can plan centrally, solving one company-wide model and dictating every plant's output, or it can let each plant plan for itself. This paper studies a middle path: headquarters posts one internal price per product, each plant plans independently around those prices, and headquarters adjusts the prices until total output matches demand. Mathematically, this is Lagrangian dual decomposition of a production-planning linear program, with prices updated by subgradient ascent. On synthetic instances with lognormal plant sizes and correlated costs, prices updated by Polyak's rule get within 1\% of the optimal company-wide cost in 6 rounds, and in 7 to 13 rounds for networks of 10 to 100 plants. A fixed step stalls about 4\% above optimal and a shrinking step needs 264 rounds. Because Polyak's rule normally needs the optimal cost in advance, we replace it with the cost of a repaired plan: plants' proposals are edited as little as possible to meet demand, without headquarters seeing plant costs. This gives a certified optimality gap every round without solving the central model, which settles at 0.63\% on the base case and between 0.26\% and 2.77\% across network sizes. That gap is the measurable price of letting plants plan for themselves.
+\end{abstract}
+
+% ------------------------------------------------------------------
+\section{The situation}
+
+A food manufacturer runs 25 plants that make three product lines. Every week, a central planning team builds one company-wide model and tells each plant what to produce. The plant managers want more control: they know their own lines, costs and constraints better than headquarters does. Leadership is open to it, but has one concern:
+\begin{quote}
+\emph{If every plant plans for itself, will we still meet demand at the lowest total cost?}
+\end{quote}
+
+The alternative studied here keeps headquarters involved, but in a lighter role. Instead of setting quantities, it sets an \emph{internal price} for each product. Plants respond to those prices on their own, headquarters watches whether total output matches demand, and it raises or lowers prices accordingly. Plants never share their cost data with each other, and headquarters never needs to know any plant's costs.
+
+This idea is old. It is the economic reading of the decomposition principle of Dantzig and Wolfe~\citep{dantzig1960} and of Everett's generalized Lagrange multipliers~\citep{everett1963}. The contribution here is practical: how quickly the prices settle, which update rule to use, what each plant actually computes, and what headquarters can and cannot guarantee along the way.
+
+% ------------------------------------------------------------------
+\section{The company-wide model}
+
+Let $I$ be the set of $N$ plants and $J$ the set of $P$ products. Plant $i$ makes $x_{ij} \ge 0$ units of product $j$ at unit cost $c_{ij}$, at most $u_{ij}$ units of that product and at most $K_i$ units in total. The company must supply exactly $d_j$ units of product $j$. A central planner solves
+\begin{align}
+z^\star \;=\; \min_{x} \quad & \sum_{i \in I}\sum_{j \in J} c_{ij}\, x_{ij} \label{eq:obj}\\
+\text{s.t.} \quad & \sum_{i \in I} x_{ij} = d_j && \forall j \in J, \label{eq:demand}\\
+& \sum_{j \in J} x_{ij} \le K_i && \forall i \in I, \label{eq:cap}\\
+& 0 \le x_{ij} \le u_{ij} && \forall i \in I,\; j \in J. \label{eq:bounds}
+\end{align}
+
+Constraints \eqref{eq:cap}--\eqref{eq:bounds} each involve a single plant. Write $X_i$ for plant $i$'s set of feasible plans $x_i = (x_{i1},\dots,x_{iP})$ under those constraints. Only the demand constraints \eqref{eq:demand} involve more than one plant: they are the \emph{coupling constraints}, and they are the only reason the plants need to coordinate at all.
+
+% ------------------------------------------------------------------
+\section{Replacing the demand rule with prices}
+
+\subsection{The Lagrangian}
+Attach a multiplier $\lambda_j$ to each demand constraint. Since \eqref{eq:demand} are equalities, $\lambda \in \mathbb{R}^P$ is unrestricted in sign. The Lagrangian is
+\begin{equation}
+L(x,\lambda) \;=\; \sum_{i}\sum_{j} c_{ij}\,x_{ij} + \sum_{j} \lambda_j \Big(\sum_{i} x_{ij} - d_j\Big).
+\end{equation}
+Regrouping by plant,
+\begin{equation}
+L(x,\lambda) \;=\; \sum_{i \in I} \underbrace{\sum_{j \in J} (c_{ij} + \lambda_j)\, x_{ij}}_{\text{plant } i \text{ only}} \;-\; \lambda^\top d .
+\end{equation}
+
+\subsection{It separates by plant}
+The dual function minimizes the Lagrangian over the constraints that were kept. Because those constraints are separate for each plant, so is the minimization:
+\begin{equation}
+q(\lambda) \;=\; \min_{x_i \in X_i\; \forall i} L(x,\lambda) \;=\; \sum_{i \in I} q_i(\lambda) \;-\; \lambda^\top d,
+\qquad
+q_i(\lambda) \;=\; \min_{x_i \in X_i} \sum_{j \in J} (c_{ij} + \lambda_j)\, x_{ij}.
+\label{eq:dualfn}
+\end{equation}
+Each plant solves its own small problem using an \emph{adjusted cost} $c_{ij} + \lambda_j$. In business terms, $\lambda_j$ is a charge (if positive) or a credit (if negative) that headquarters applies per unit of product $j$.
+
+\subsection{What headquarters can guarantee}
+
+For any prices, $q(\lambda) \le z^\star$. The optimal central plan $x^\star$ is still available to the plants, and it meets demand exactly, so the price term adds nothing: $q(\lambda) \le L(x^\star,\lambda) = z^\star$. This is weak duality, and it means that at every round headquarters knows the best possible cost is at least $\max_k q(\lambda^k)$. The best prices solve the \emph{dual problem}
+\begin{equation}
+\max_{\lambda \in \mathbb{R}^P} q(\lambda). \label{eq:dual}
+\end{equation}
+Because \eqref{eq:obj}--\eqref{eq:bounds} is a linear program, the optimal value of \eqref{eq:dual} equals $z^\star$, and the optimal $\lambda^\star$ is the vector of demand-constraint duals of the central model (up to sign) \citep{bertsekas2016}. Prices alone can therefore steer the company to the optimal cost: there is no duality gap.
+
+% ------------------------------------------------------------------
+\section{Moving the prices}
+
+\subsection{The dual function has kinks}
+Each $q_i$ is a minimum of finitely many linear functions of $\lambda$ (one per vertex of $X_i$), so $q$ is concave and piecewise linear. It is not differentiable wherever a plant has more than one optimal plan, so gradient ascent does not apply directly. Conveniently, the plants' own responses supply a subgradient: if $x(\lambda)$ is the plants' plan at prices $\lambda$, then $g(\lambda) = \sum_{i} x_i(\lambda) - d$ is a subgradient of $q$. In other words, the direction to move the prices is simply the \emph{demand mismatch}. Headquarters updates
+\begin{equation}
+\lambda^{k+1} \;=\; \lambda^{k} + \alpha_k \Big(\sum_{i} x_i(\lambda^k) - d\Big).
+\label{eq:update}
+\end{equation}
+If plants overproduce product $j$, its price rises and its adjusted cost goes up, so plants make less of it; underproduction lowers the price. Headquarters never sets a quantity.
+
+\subsection{Step-size rules}
+We compare three standard rules \citep{heldwolfecrowder1974,bertsekas2016}:
+\begin{itemize}
+\item \textbf{Fixed:} $\alpha_k = \alpha$. Simple, but in general it only reaches a neighborhood of the optimum.
+\item \textbf{Shrinking:} $\alpha_k = \alpha/\sqrt{k+1}$. Converges, typically slowly.
+\item \textbf{Polyak:} $\alpha_k = \big(\bar z - q(\lambda^k)\big)/\lVert g(\lambda^k)\rVert^2$, with target $\bar z$ \citep{polyak1969}. Fast when $\bar z$ is close to $z^\star$.
+\end{itemize}
+In our experiments the Polyak target is the known optimum $z^\star$. In practice headquarters would not know $z^\star$; it would use the cost of the best feasible plan found so far, which is an upper bound.
+
+\subsection{Each plant's problem in closed form}
+
+With prices fixed, plant $i$ faces adjusted costs $a_j = c_{ij} + \lambda_j$, and its best plan follows a simple rule: skip every product with $a_j \ge 0$, then fill the rest from the most negative $a_j$ upward, each up to its limit $u_{ij}$, until capacity $K_i$ runs out. Any other plan could be improved by shifting units toward a cheaper product that still has room. Using this rule instead of a solver call for every plant in every round is a natural speed-up for larger networks.
+
+\subsection{Why plans need not meet demand, even at the optimal prices}
+At $\lambda^\star$, each plant is typically indifferent between several plans, which is exactly where $q$ has a kink. A solver returns one of them, chosen without regard to demand, so $\sum_i x_i(\lambda^\star)$ can miss $d$ even though the prices are optimal. Prices tell plants what each product is worth, but not exactly how much to make. A usable plan needs one more step, described in Section~\ref{sec:repair}.
+
+% ------------------------------------------------------------------
+\section{Removing the need to know the optimum}\label{sec:repair}
+
+Polyak's rule needs a target value. Using $z^\star$ assumes the central model has already been solved, which defeats the purpose. Instead, each round headquarters \emph{repairs} the plants' proposals $\hat x = x(\lambda^k)$ into a plan that meets demand, changing as few units as possible:
+\begin{align}
+\min_{x,\,p,\,m} \quad & \sum_{i,j} \big(p_{ij} + m_{ij}\big) \label{eq:repair}\\
+\text{s.t.} \quad & x_{ij} - \hat x_{ij} = p_{ij} - m_{ij}, \quad p_{ij},\, m_{ij} \ge 0 && \forall i,j, \notag\\
+& \textstyle\sum_i x_{ij} = d_j \;\; \forall j, \qquad \sum_j x_{ij} \le K_i \;\; \forall i, \qquad 0 \le x_{ij} \le u_{ij} && \forall i,j. \notag
+\end{align}
+Here $p_{ij}$ and $m_{ij}$ are the units added to and removed from each proposal; minimizing their sum minimizes the absolute size of the edit. The repair deliberately ignores costs: with full cost information, headquarters could simply solve the central model.
+
+The repaired plan meets every constraint, so its cost is an upper bound, $\bar z^k \ge z^\star$. Headquarters keeps the best one, uses it as the Polyak target in place of $z^\star$, and gets a \emph{certified gap}
+\[
+\text{gap}^k = \frac{\min_{t\le k} \bar z^{t} - \max_{t \le k} q(\lambda^{t})}{\min_{t\le k} \bar z^{t}},
+\]
+which bounds how far the best plan can be from optimal without ever solving the central model.
+
+% ------------------------------------------------------------------
+\section{Experiments}
+
+\subsection{Instances}
+Instances are synthetic but structured to resemble a real network. Plant capacities are lognormal, $K_i \sim \mathrm{LogNormal}(2.2,\,0.5)$, giving many mid-size plants and a few large ones. Unit costs combine a product base cost, a plant efficiency effect and noise,
+\[
+c_{ij} = b_j + e_i + \varepsilon_{ij}, \qquad b_j \sim U[4,8],\quad e_i = \eta_i - \log(K_i/\bar K),\quad \eta_i \sim N(0,1),\quad \varepsilon_{ij} \sim N(0,\,0.5^2),
+\]
+so an efficient plant is cheaper across all its products and larger plants tend to be cheaper (economies of scale); costs are floored at 1. Product limits are $u_{ij} = K_i \cdot U[0.3,0.8]$. Demand is built from a random plan that respects every plant's limits, weighted by lognormal product popularity and using about 70\% of total capacity, which guarantees a feasible instance. All runs use fixed seeds, and every model is solved with Gurobi through \texttt{gurobipy} in Google Colab.
+
+\subsection{Comparing step rules}
+Table~\ref{tab:rules} and Figure~\ref{fig:conv} use one instance with $N=25$ plants and $P=3$ products, run for 300 rounds. Its optimal cost is $z^\star = 831.11$, with optimal prices $\lambda^\star = (-6.98,\,-6.67,\,-4.09)$: one more unit of demand for product 1 would raise the company's cost by about \$6.98.
+
+\begin{table}[H]
+\centering
+\caption{Step-size rules on the base instance ($N=25$, $P=3$, $z^\star = 831.11$), 300 rounds.}
+\label{tab:rules}
+\begin{tabular}{lccc}
+\toprule
+Rule & Final gap (\%) & Rounds to 1\% gap & $\lVert\lambda^{300}-\lambda^\star\rVert$ \\
+\midrule
+Fixed ($\alpha=0.05$) & 3.964 & never & 2.547 \\
+Shrinking ($\alpha=0.5$) & 0.016 & 264 & 0.235 \\
+Polyak (target $z^\star$) & 0.000 & 6 & 0.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\figorbox{convergence.png}{0.95}
+\caption{Left: optimality gap of the best lower bound. Right: demand mismatch $\lVert\sum_i x_i(\lambda^k) - d\rVert$ by round.}
+\label{fig:conv}
+\end{figure}
+
+The fixed step never gets within 1\%: it keeps overshooting the optimal prices and stalls about 4\% above optimal. The shrinking step converges but needs 264 rounds, roughly five years of weekly updates. Polyak's rule reaches 1\% in 6 rounds and recovers $\lambda^\star$ exactly. Even so, the demand mismatch in Figure~\ref{fig:conv} never reaches zero, as Section~4.4 predicts.
+
+\subsection{Scaling with the number of plants}
+Table~\ref{tab:scale} uses $P=5$ products and the Polyak rule with target $z^\star$, run for 50 rounds at each plant count.
+
+\begin{table}[H]
+\centering
+\caption{Scaling study ($P=5$, seed 0). Times are from one run in Google Colab.}
+\label{tab:scale}
+\begin{tabular}{rccc}
+\toprule
+Plants & Central LP (s) & Decomposition, 50 rounds (s) & Rounds to 1\% gap \\
+\midrule
+10 & 0.004 & 0.3 & 7 \\
+25 & 0.005 & 0.7 & 13 \\
+50 & 0.009 & 1.4 & 7 \\
+100 & 0.019 & 2.7 & 11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The number of rounds stays between 7 and 13 as the network grows tenfold, so price coordination does not slow down with company size. The central model remains roughly 100 times faster at these sizes: the case for prices is autonomy, not speed.
+
+\subsection{Without knowing the optimum}
+With the repair step of Section~\ref{sec:repair} supplying the Polyak target, the base instance reaches a certified 1\% gap after 17 rounds, and the gap settles at 0.63\% (Figure~\ref{fig:bounds}). The best repaired plan costs 835.74 against $z^\star = 831.11$, about 0.56\% more, while the lower bound ends within about 0.1\% of $z^\star$. Nearly all of the remaining gap therefore comes from the repair, which fixes the mismatch with the fewest changes rather than the cheapest ones.
+
+\begin{figure}[H]
+\centering
+\figorbox{bounds.png}{0.7}
+\caption{Best upper bound (repaired plan) and best lower bound (prices) by round on the base instance. $z^\star$ is shown only as a check.}
+\label{fig:bounds}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Certified gap without knowing $z^\star$ ($P=5$, seed 0, 150 rounds).}
+\label{tab:practical}
+\begin{tabular}{rcc}
+\toprule
+Plants & Rounds to certified 1\% gap & Final certified gap (\%) \\
+\midrule
+10 & never & 1.82 \\
+25 & 93 & 0.54 \\
+50 & 25 & 0.26 \\
+100 & never & 2.77 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across sizes (Table~\ref{tab:practical}), the certified gap ranges from 0.26\% to 2.77\% and does not change steadily with the number of plants. It depends on how many plants are tied between plans at the final prices, and so on how much of the mismatch the repair must fix without cost information.
+
+% ------------------------------------------------------------------
+\section{Takeaways}
+
+\begin{itemize}
+\item \textbf{Prices can replace a central plan.} For a linear production model, internal prices reach the optimal values quickly, and headquarters always has a lower bound on how much better any plan could be.
+\item \textbf{The update rule matters.} Polyak's rule reached a 1\% gap in 6 rounds; the shrinking rule took 264; the fixed rule stalled about 4\% above optimal.
+\item \textbf{The case is autonomy, not speed.} At these sizes a single central model is about 100 times faster.
+\item \textbf{Autonomy has a measurable price.} If headquarters cannot see plant costs, the final plan costs about 0.3\% to 3\% more than the central optimum, and the certified gap reports that cost every round.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Future work}
+
+\begin{itemize}
+\item \textbf{Setup costs.} Real plants pay a fixed cost $f_{ij}$ to run product line $j$ at all. Adding binary variables $y_{ij}$ with $x_{ij} \le u_{ij}\, y_{ij}$ keeps the same structure, and the Lagrangian still splits by plant, but strong duality no longer holds: the best price-based bound equals the optimum over the convex hull of each plant's feasible set~\citep{geoffrion1974,fisher1981}, which can sit strictly below the true optimum. Prices alone may then be unable to steer plants to the cheapest plan.
+\item \textbf{Uncertain demand.} Demand is known exactly here. In practice it is a forecast, so plans should be tested against forecast error, for example with stochastic programming.
+\item \textbf{A smarter repair.} If plants shared limited cost information, such as a ranking of their cheapest products, the repair could close more of the gap without headquarters seeing full costs.
+\item \textbf{Real data and larger networks.} Calibrate the instances to a real company, and solve plant problems in parallel, or with the closed-form rule of Section~4.3, for networks with hundreds of plants.
+\end{itemize}
+
+\paragraph{Reproducibility.} The company is fictional and all data is randomly generated with fixed seeds. Code: \url{https://github.com/Wossil/decentralized-planning-with-internal-prices}.
+
+\begin{thebibliography}{9}
+\bibitem{bertsekas2016}
+D.~P. Bertsekas.
+\newblock \emph{Nonlinear Programming}.
+\newblock Athena Scientific, 3rd edition, 2016.
+
+\bibitem{dantzig1960}
+G.~B. Dantzig and P.~Wolfe.
+\newblock Decomposition principle for linear programs.
+\newblock \emph{Operations Research}, 8(1):101--111, 1960.
+
+\bibitem{everett1963}
+H.~Everett III.
+\newblock Generalized Lagrange multiplier method for solving problems of optimum allocation of resources.
+\newblock \emph{Operations Research}, 11(3):399--417, 1963.
+
+\bibitem{fisher1981}
+M.~L. Fisher.
+\newblock The Lagrangian relaxation method for solving integer programming problems.
+\newblock \emph{Management Science}, 27(1):1--18, 1981.
+
+\bibitem{geoffrion1974}
+A.~M. Geoffrion.
+\newblock Lagrangean relaxation for integer programming.
+\newblock \emph{Mathematical Programming Study}, 2:82--114, 1974.
+
+\bibitem{heldwolfecrowder1974}
+M.~Held, P.~Wolfe, and H.~P. Crowder.
+\newblock Validation of subgradient optimization.
+\newblock \emph{Mathematical Programming}, 6:62--88, 1974.
+
+\bibitem{polyak1969}
+B.~T. Polyak.
+\newblock Minimization of unsmooth functionals.
+\newblock \emph{USSR Computational Mathematics and Mathematical Physics}, 9(3):14--29, 1969.
+\end{thebibliography}
+
+\end{document}

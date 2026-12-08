@@ -1,0 +1,47 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{parskip}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries Coordinating Plants with Internal Prices}\\[2pt]
+Rayan Ouassil \quad\textbullet\quad December 2026
+\end{center}
+\hrule
+
+\section*{Setup}
+
+A manufacturer has $N$ plants making $P$ products. Plant $i$ makes $x_{ij}$ units of product $j$ at unit cost $c_{ij}$, with at most $u_{ij}$ units of each product and $K_i$ units in total. Company-wide demand $d_j$ must be met exactly at minimum total cost.
+
+Instead of planning centrally, headquarters sets an \textbf{internal price} $\lambda_j$ for each product. Each plant plans independently given the prices, and headquarters adjusts the prices until total output matches demand. The procedure below compares this scheme against the central plan.
+
+\section*{Data}
+
+\begin{tabular}{@{}l l l@{}}
+Plant capacity & $K_i \sim \mathrm{LogNormal}(2.2,\ 0.5)$ & few large plants, many mid-size \\[3pt]
+Unit cost & $c_{ij} = b_j + e_i + \varepsilon_{ij}$ & product cost + plant efficiency + noise \\
+ & $b_j \sim U[4,8],\ \ \varepsilon_{ij} \sim N(0,\,0.5^2)$ & \\
+ & $e_i \sim N(0,1) - \ln(K_i / \bar K)$ & larger plants are cheaper \\[3pt]
+Product limit & $u_{ij} = s_{ij} K_i,\ \ s_{ij} \sim U[0.3,\,0.8]$ & share of plant capacity \\[3pt]
+Demand & built from a feasible plan & uses about 70\% of total capacity
+\end{tabular}
+
+Base instance: $N = 25$, $P = 3$, seed 1, with demand $d = (68.23,\ 69.48,\ 8.76)$.
+
+\section*{Procedure}
+
+\begin{enumerate}[label=\textbf{\arabic*.}, leftmargin=*, itemsep=4pt]
+\item \textbf{Central model.} Formulate the central LP and solve it with Gurobi to get the optimal cost $z^\star$ and the duals of the demand constraints.
+\item \textbf{Decomposition.} Relax the demand constraints with prices $\lambda_j$. Derive the Lagrangian dual function $q(\lambda)$, which splits into one subproblem per plant and satisfies $q(\lambda) \le z^\star$.
+\item \textbf{Price updates.} Update prices by subgradient ascent, $\lambda \leftarrow \lambda + \alpha_k \big(\sum_i x_i - d\big)$, with a fixed, a shrinking ($\alpha/\sqrt{k+1}$) and a Polyak step, and record the rounds each needs to get within 1\% of $z^\star$.
+\item \textbf{Scaling.} Repeat with the Polyak step for $N = 10, 25, 50, 100$ plants and $P = 5$, recording the rounds to a 1\% gap at each size.
+\item \textbf{Recommendation.} Summarize the results for leadership, including the main limitation of price coordination.
+\end{enumerate}
+
+\end{document}
